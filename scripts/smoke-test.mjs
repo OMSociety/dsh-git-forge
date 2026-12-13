@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { test } from 'node:test'
 import { normalizeProjectKey, isPathInsideRoots } from '../lib/shared/path.js'
 import {
   publicAccount,
@@ -40,11 +40,6 @@ import {
   resolveHelperProjectKey,
 } from './git-credential-dsh-git-forge.mjs'
 
-const tests = []
-function test(name, fn) {
-  tests.push({ name, fn })
-}
-
 test('normalizeProjectKey', () => {
   const key = normalizeProjectKey('/workspace/DSH-plugin/')
   assert.equal(key, normalizeProjectKey('/workspace/DSH-plugin'))
@@ -53,14 +48,9 @@ test('normalizeProjectKey', () => {
 })
 
 test('normalizeProjectKey resolves real paths idempotently', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'dgf-real-'))
-  try {
-    const key = normalizeProjectKey(dir)
-    assert.equal(normalizeProjectKey(key), key, 'idempotent on its own output')
-    assert.equal(key, realpathSync(dir), 'existing paths collapse to the real path')
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+  const key = normalizeProjectKey(temp)
+  assert.equal(normalizeProjectKey(key), key, 'idempotent on its own output')
+  assert.equal(key, realpathSync(temp), 'existing paths collapse to the real path')
 })
 
 test('isPathInsideRoots handles platform separators', () => {
@@ -91,82 +81,30 @@ test('extractGitTargets finds hosts', () => {
   assert.ok(t2.some((x) => x.host === 'gitea.company'))
 })
 
-test('classifyGitWriteCommand', () => {
-  assert.equal(classifyGitWriteCommand('git status').kind, 'none')
-  assert.equal(classifyGitWriteCommand('git push origin main').kind, 'push')
-  assert.equal(classifyGitWriteCommand('git remote set-url origin https://github.com/a/b.git').kind, 'remote_write')
-  // commit message must not look like a push
-  assert.equal(
-    classifyGitWriteCommand('git commit -m "fix: bare git push guard"').kind,
-    'none',
-  )
-  // path dsh-git-forge + URL must not be push without git push subcommand
-  assert.equal(
-    classifyGitWriteCommand('node -e "fetch(\'http://127.0.0.1:3080/dsh-git-forge/api/health\')"').kind,
-    'none',
-  )
-})
-
-test('classifyGitWriteCommand quoted payloads and anchored subcommand', () => {
-  assert.equal(classifyGitWriteCommand("bash -lc 'git push origin main'").kind, 'push')
-  assert.equal(classifyGitWriteCommand('sh -c "git push origin main"').kind, 'push')
-  assert.equal(classifyGitWriteCommand('echo please git push now').kind, 'none')
-  assert.equal(classifyGitWriteCommand("git commit -m 'please push'").kind, 'none')
-  assert.equal(classifyGitWriteCommand('git -C sub push').kind, 'push')
-})
-
-test('evaluatePushPolicy blocks wrong host when granted', () => {
-  const accounts = [
-    { id: 'a1', gitHost: 'gitea.local', apiBase: 'https://gitea.local/api/v1' },
-  ]
-  const bad = evaluatePushPolicy({
-    projectPathKey: '/workspace/secret',
-    accountIds: ['a1'],
-    accounts,
-    enforce: 'enforce',
-    classification: {
-      kind: 'push',
-      targets: [{ raw: 'git@github.com:x/y.git', host: 'github.com' }],
-    },
-    command: 'git push git@github.com:x/y.git',
-  })
-  assert.equal(bad.ok, false)
-  assert.match(bad.reason, /github.com/)
-
-  const good = evaluatePushPolicy({
-    projectPathKey: '/workspace/secret',
-    accountIds: ['a1'],
-    accounts,
-    enforce: 'enforce',
-    classification: {
-      kind: 'push',
-      targets: [{ raw: 'git@gitea.local:x/y.git', host: 'gitea.local' }],
-    },
-    command: 'git push git@gitea.local:x/y.git',
-  })
-  assert.equal(good.ok, true)
+test('classifyGitWriteCommand distinguishes shell commands from prose', () => {
+  for (const [command, kind] of [
+    ['git status', 'none'],
+    ['git push origin main', 'push'],
+    ['git remote set-url origin https://github.com/a/b.git', 'remote_write'],
+    ['git commit -m "fix: bare git push guard"', 'none'],
+    ['node -e "fetch(\'https://example.invalid/dsh-git-forge/api/health\')"', 'none'],
+    ["bash -lc 'git push origin main'", 'push'],
+    ['sh -c "git push origin main"', 'push'],
+    ['echo please git push now', 'none'],
+    ["git commit -m 'please push'", 'none'],
+    ['git -C sub push', 'push'],
+  ]) assert.equal(classifyGitWriteCommand(command).kind, kind, command)
 })
 
 test('unbound allow vs deny', () => {
-  const allow = evaluatePushPolicy({
+  const unbound = {
     projectPathKey: '/workspace/x',
     accountIds: [],
     accounts: [],
-    enforce: 'allow',
     classification: { kind: 'push', targets: [{ raw: 'https://github.com/a/b', host: 'github.com' }] },
-    command: 'git push https://github.com/a/b',
-  })
-  assert.equal(allow.ok, true)
-
-  const deny = evaluatePushPolicy({
-    projectPathKey: '/workspace/x',
-    accountIds: [],
-    accounts: [],
-    enforce: 'deny_unbound',
-    classification: { kind: 'push', targets: [{ raw: 'https://github.com/a/b', host: 'github.com' }] },
-    command: 'git push https://github.com/a/b',
-  })
-  assert.equal(deny.ok, false)
+  }
+  assert.equal(evaluatePushPolicy({ ...unbound, enforce: 'allow' }).ok, true)
+  assert.equal(evaluatePushPolicy({ ...unbound, enforce: 'deny_unbound' }).ok, false)
 })
 
 test('publicAccount never leaks token', () => {
@@ -190,7 +128,22 @@ test('normalizeGitHost', () => {
   assert.equal(normalizeGitHost('https://GitHub.com/foo'), 'github.com')
 })
 
-test('normalizeApiBase gitea appends /api/v1', () => {
+test('Gitea defaults apply to new accounts without overriding self-hosted addresses', async () => {
+  const f = fixture()
+  try {
+    const { defaults } = await f.call('listAccounts')
+    assert.deepEqual(defaults.gitea, { gitHost: 'gitea.com', apiBase: 'https://gitea.com/api/v1' })
+    const save = async fields => (await f.call('saveAccount', { provider: 'gitea', ...fields })).account
+    const hosted = await save({})
+    assert.equal(hosted.gitHost, defaults.gitea.gitHost)
+    assert.equal(hosted.apiBase, defaults.gitea.apiBase)
+    const custom = await save({ apiBase: 'https://git.example.invalid/team' })
+    assert.equal(custom.gitHost, 'git.example.invalid')
+    assert.equal(custom.apiBase, 'https://git.example.invalid/team/api/v1')
+    const gitOnly = await save({ gitHost: 'git.example.invalid' })
+    assert.equal(gitOnly.apiBase, '')
+    assert.equal((await save({ id: gitOnly.id, name: 'renamed' })).apiBase, '')
+  } finally { f.close() }
   assert.equal(
     normalizeApiBase('gitea', 'https://gitea.example.invalid'),
     'https://gitea.example.invalid/api/v1',
@@ -201,40 +154,118 @@ test('normalizeApiBase gitea appends /api/v1', () => {
   )
 })
 
-test('R1 selects single token account', () => {
-  const r = selectTokenAccountForHost({
-    projectPathKey: '/workspace/app',
-    host: 'github.com',
-    grants: { accountIds: ['a1'] },
-    accounts: [{ id: 'a1', gitHost: 'github.com', authMethod: 'token', username: 'u' }],
-  })
-  assert.equal(r.ok, true)
-  assert.equal(r.account.id, 'a1')
+test('listAccounts exposes provider capabilities and keeps public defaults separate from self-hosted addresses', async t => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  const f = fixture()
+  try {
+    const { providers, defaults, providerOptions } = await f.call('listAccounts')
+    const ids = [...providers].sort()
+    assert.deepEqual(ids, [
+      'bitbucket', 'codeberg', 'custom', 'forgejo', 'gitcode', 'gitea', 'gitee', 'github', 'gitlab',
+    ])
+    assert.deepEqual(providerOptions.map(p => p.id).sort(), ids)
+    for (const { id, label, canProbe, siteRoot } of providerOptions) {
+      assert.equal(typeof label, 'string', id)
+      if (id !== 'custom') assert.match(label, /\S/, id)
+      assert.equal(canProbe, id !== 'custom', id)
+      assert.equal(siteRoot, ['gitea', 'gitlab', 'codeberg', 'forgejo'].includes(id), id)
+    }
+    assert.deepEqual(defaults.codeberg, { gitHost: 'codeberg.org', apiBase: 'https://codeberg.org/api/v1' })
+    assert.deepEqual(defaults.gitcode, { gitHost: 'gitcode.com', apiBase: 'https://api.gitcode.com/api/v5' })
+    for (const id of ['forgejo', 'custom']) assert.deepEqual(defaults[id], { gitHost: '', apiBase: '' })
+    assert.equal((await f.call('saveAccount', { provider: 'forgejo' })).ok, false)
+    for (const provider of ['codeberg', 'forgejo', 'gitcode']) {
+      const gitHost = `${provider}.example.invalid`
+      const { account } = await f.call('saveAccount', { provider, gitHost })
+      assert.equal(account.apiBase, '', provider)
+      assert.equal((await f.call('saveAccount', { id: account.id, name: 'renamed' })).account.apiBase, '', provider)
+      const apiOnly = await f.call('saveAccount', { provider, apiBase: `https://${gitHost}/team` })
+      assert.equal(apiOnly.account.gitHost, gitHost, provider)
+    }
+    assert.equal(request.mock.callCount(), 0)
+  } finally { f.close() }
 })
 
-test('R1 rejects ambiguous token accounts', () => {
-  const r = selectTokenAccountForHost({
-    projectPathKey: '/workspace/app',
-    host: 'GitHub.COM',
-    grants: { accountIds: ['a1', 'a2'] },
-    accounts: [
-      { id: 'a1', gitHost: 'github.com', authMethod: 'token', username: 'u1' },
-      { id: 'a2', gitHost: 'github.com', authMethod: 'token', username: 'u2' },
-    ],
-  })
-  assert.equal(r.ok, false)
-  assert.equal(r.code, 'ambiguous')
+test('token probes use provider-specific /user endpoints, auth headers and profile fields', async t => {
+  let profile
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json(profile))
+  const f = fixture()
+  try {
+    const { defaults } = await f.call('listAccounts')
+    for (const [provider, api, auth, field = 'login'] of [
+      ['github', 'api.github.com', 'Bearer'],
+      ['gitea', 'gitea.com/api/v1', 'token'],
+      ['gitlab', 'gitlab.com/api/v4', 'PRIVATE-TOKEN', 'username'],
+      ['gitee', 'gitee.com/api/v5', 'Bearer'],
+      ['bitbucket', 'api.bitbucket.org/2.0', 'Bearer', 'uuid'],
+      ['codeberg', 'codeberg.org/api/v1', 'token'],
+      ['forgejo', 'forgejo.example.invalid/team/api/v1', 'token'],
+      ['gitcode', 'api.gitcode.com/api/v5', 'Bearer'],
+    ]) {
+      const apiBase = provider === 'forgejo' ? 'https://forgejo.example.invalid/team/' : undefined
+      const { account } = await f.call('saveAccount', { provider, apiBase, token: 'fixture' })
+      assert.equal(account.provider, provider)
+      assert.equal(account.gitHost, apiBase ? new URL(apiBase).hostname : defaults[provider].gitHost, provider)
+      assert.equal(account.apiBase, `https://${api}`, provider)
+      profile = { [field]: 'sample' }
+      const probe = await f.call('probeAccount', { id: account.id })
+      assert.equal(probe.ok, true, provider)
+      assert.equal(probe.login, 'sample', provider)
+      const [url, init] = request.mock.calls.at(-1).arguments
+      assert.equal(url, `https://${api}/user`, provider)
+      const headers = new Headers(init.headers)
+      if (auth === 'PRIVATE-TOKEN') assert.equal(headers.get(auth), 'fixture', provider)
+      else assert.equal(headers.get('authorization'), `${auth} fixture`, provider)
+      profile = { [field === 'login' ? 'username' : 'login']: 'wrong-field' }
+      assert.equal((await f.call('probeAccount', { id: account.id })).ok, false, provider)
+    }
+  } finally { f.close() }
 })
 
-test('R1 ssh_only when no token account', () => {
-  const r = selectTokenAccountForHost({
-    projectPathKey: '/workspace/app',
-    host: 'github.com',
-    grants: { accountIds: ['s1'] },
-    accounts: [{ id: 's1', gitHost: 'github.com', authMethod: 'ssh', username: 'git' }],
+test('custom accounts require a Git host, allow workspace grants and never probe an API', async t => {
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ login: 'unexpected' }))
+  const f = fixture()
+  try {
+    const input = { provider: 'custom', apiBase: 'https://ignored.example.invalid', token: 'fixture' }
+    assert.equal((await f.call('saveAccount', input)).ok, false)
+    const gitHost = 'custom.example.invalid'
+    const { account } = await f.call('saveAccount', { ...input, gitHost })
+    assert.equal(account.apiBase, '')
+    assert.equal(account.credentialStatus, 'saved')
+    const probe = await f.call('probeAccount', { id: account.id })
+    assert.equal(probe.ok, false)
+    assert.equal(probe.mode, 'unsupported')
+    assert.equal(request.mock.callCount(), 0)
+    await f.call('setGrants', { sessionId: 's', accountIds: [account.id] })
+    const check = host => f.call('checkRemote', { sessionId: 's', url: `https://${host}/demo.git` })
+    assert.equal((await check(gitHost)).ok, true)
+    assert.equal((await check('ignored.example.invalid')).ok, false)
+    const exec = { agent: { session: { header: { cwd: temp } } } }
+    const policy = JSON.parse((await f.tool.execute({ action: 'get_policy' }, exec)).text)
+    assert.equal(policy.accounts[0].provider, 'custom')
+    assert.equal(policy.accounts[0].account_id, account.id)
+    assertNoSecretFields({ account, probe, policy })
+    assert.deepEqual(policy.allowedHosts, [gitHost])
+  } finally { f.close() }
+})
+
+test('R1 selects exactly one granted token account for the host', () => {
+  const accounts = [
+    { id: 'a1', gitHost: 'github.com', authMethod: 'token' },
+    { id: 'a2', gitHost: 'github.com', authMethod: 'token' },
+    { id: 's1', gitHost: 'github.com', authMethod: 'ssh' },
+  ]
+  const select = accountIds => selectTokenAccountForHost({
+    projectPathKey: '/workspace/app', host: 'GitHub.COM', accounts, grants: { accountIds },
   })
-  assert.equal(r.ok, false)
-  assert.equal(r.code, 'ssh_only')
+  const single = select(['a2'])
+  assert.equal(single.ok, true)
+  assert.equal(single.account.id, 'a2')
+  for (const [ids, code] of [[['a1', 'a2'], 'ambiguous'], [['s1'], 'ssh_only']]) {
+    const result = select(ids)
+    assert.equal(result.ok, false, code)
+    assert.equal(result.code, code)
+  }
 })
 
 test('parseCredentialInput', () => {
@@ -281,91 +312,23 @@ function createOfflineRequest(events) {
 function createOfflineResponse(events) {
   return {
     statusCode: 200,
-    headers: {},
-    setHeader(name, value) {
-      this.headers[name] = value
-    },
+    setHeader() {},
     end(body = '') {
       events.push('end')
       this.body = body
-      this.ended = true
     },
   }
 }
-
-async function assertRejectedApiRequest(status) {
-  const events = []
-  const req = createOfflineRequest(events)
-  const res = createOfflineResponse(events)
-  let dispatchCalls = 0
-  const ctx = {
-    connection: {
-      requestRejection() {},
-      admit(request) {
-        assert.equal(request, req)
-        events.push('authorize')
-        return { rejection: status }
-      },
-    },
-  }
-  const handler = createApiHandler(ctx, async () => {
-    dispatchCalls++
-    throw new Error('rejected request reached dispatch')
-  })
-  await handler(req, res)
-  assert.equal(res.statusCode, status)
-  assert.equal(res.ended, true)
-  assert.equal(res.body, '')
-  assert.equal(dispatchCalls, 0)
-  assert.deepEqual(events, ['authorize', 'end'])
-}
-
-test('API handler returns 401 before URL, body, or dispatch access', async () => {
-  assert.ok(inject.includes('connection'))
-  await assertRejectedApiRequest(401)
-})
-
-test('API handler returns 403 before URL, body, or dispatch access', async () => {
-  await assertRejectedApiRequest(403)
-})
-
-test('API handler continues only after access check allows request', async () => {
-  const events = []
-  const req = createOfflineRequest(events)
-  const res = createOfflineResponse(events)
-  const ctx = {
-    connection: {
-      requestRejection() {},
-      admit(request) {
-        assert.equal(request, req)
-        events.push('authorize')
-        return { peer: this.browserPeer }
-      },
-      browserPeer: fakePeer('owner'),
-    },
-  }
-  const handler = createApiHandler(ctx, async (method, body, dispatchCtx) => {
-    events.push('dispatch')
-    assert.equal(method, 'listAccounts')
-    assert.deepEqual(body, { offline: true })
-    assert.equal(dispatchCtx, ctx)
-    return { ok: true, offline: true }
-  })
-  await handler(req, res)
-  assert.equal(res.statusCode, 200)
-  assert.deepEqual(JSON.parse(res.body), { ok: true, offline: true })
-  assert.deepEqual(events, ['authorize', 'url', 'body', 'dispatch', 'end'])
-})
 
 function fakePeer(kind) {
   return { principal: { kind } }
 }
 
-test('API handler continues on new host when an owner peer is passed', async () => {
+test('API dispatches an owner request with the parsed body and context', async () => {
   const events = []
   const req = createOfflineRequest(events)
   const res = createOfflineResponse(events)
-  const ctx = { connection: {} }
+  const ctx = {}
   const handler = createApiHandler(ctx, async (method, body, dispatchCtx) => {
     events.push('dispatch')
     assert.equal(method, 'listAccounts')
@@ -379,67 +342,64 @@ test('API handler continues on new host when an owner peer is passed', async () 
   assert.deepEqual(events, ['url', 'body', 'dispatch', 'end'])
 })
 
-test('API handler answers 403 on new host for a non-owner peer before URL or body', async () => {
-  const events = []
-  const req = createOfflineRequest(events)
-  const res = createOfflineResponse(events)
-  let dispatchCalls = 0
-  const handler = createApiHandler({ connection: {} }, async () => {
-    dispatchCalls++
-    throw new Error('non-owner peer reached dispatch')
-  })
-  await handler(req, res, fakePeer('anonymous'))
-  assert.equal(res.statusCode, 403)
-  assert.equal(res.ended, true)
-  assert.equal(JSON.parse(res.body).ok, false)
-  assert.equal(dispatchCalls, 0)
-  assert.deepEqual(events, ['end'])
-})
-
-test('API handler answers 403 on new host when no peer is passed', async () => {
-  const events = []
-  const req = createOfflineRequest(events)
-  const res = createOfflineResponse(events)
-  let dispatchCalls = 0
-  const handler = createApiHandler({ connection: {} }, async () => {
-    dispatchCalls++
-  })
-  await handler(req, res)
-  assert.equal(res.statusCode, 403)
-  assert.equal(JSON.parse(res.body).ok, false)
-  assert.equal(dispatchCalls, 0)
-  assert.deepEqual(events, ['end'])
-})
-
-test('rc.5 API peer, missing admission and missing browser principal fail before dispatch', async () => {
-  for (const connection of [
-    { browserPeer: fakePeer('owner'), admit: () => ({ peer: fakePeer('owner') }) },
-    {}, { admit: () => ({}) },
-  ]) {
+test('API rejects missing or non-owner principals before URL, body and dispatch', async () => {
+  for (const peer of [undefined, {}, { principal: {} }, fakePeer('anonymous'), fakePeer('user')]) {
     const events = [], response = createOfflineResponse(events)
-    await createApiHandler({ connection: { requestRejection() {}, ...connection } })(createOfflineRequest(events), response, fakePeer('owner'))
+    const handler = createApiHandler({}, async () => { events.push('dispatch') })
+    await handler(createOfflineRequest(events), response, peer)
     assert.equal(response.statusCode, 403)
+    assert.deepEqual(JSON.parse(response.body), { ok: false, error: 'forbidden' })
     assert.deepEqual(events, ['end'])
   }
 })
 
-function fixture() {
-  const contexts = [], host = { sessions: { get: id => id === 's' ? { header: { cwd: temp } } : undefined }, connection: {},
-    effect(fn) { contexts.unshift(fn()) }, webServer: { register(route) { host.handler = route.handler } },
+function fixture({ optional = true } = {}) {
+  const contexts = [], host = { sessions: { get: id => id === 's' ? { header: { cwd: temp } } : undefined },
+    effect(fn) { contexts.unshift(fn()) }, webServer: { register(route) { host.route = route } },
     tools: { register(tool) { host.tool = tool; return () => {} }, guard(fn) { host.guard = fn } },
-    get(name) { return name === 'shellEnv' ? { register(c) { host.hints = c } } : { section() {} } },
+    get(name) {
+      if (!optional) return undefined
+      if (name === 'workingDirectory') return { get: session => session.current ?? session.header.cwd }
+      if (name === 'shellEnv') return { register(c) { host.hints = c } }
+      if (name === 'systemPrompt') return { section() {} }
+    },
   }
   apply(host)
   host.close = () => contexts.forEach(fn => fn?.())
   host.call = async (method, body = {}) => {
     const res = createOfflineResponse([])
-    await host.handler({ method: 'POST', url: '/dsh-git-forge/api/' + method,
+    await host.route.handler({ method: 'POST', url: '/dsh-git-forge/api/' + method,
       async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)) },
     }, res, fakePeer('owner'))
     return JSON.parse(res.body)
   }
   return host
 }
+
+test('WebServer requires authentication and rejects owner GET requests before body access', async () => {
+  assert.deepEqual(inject, ['webServer', 'sessions', 'tools'])
+  const f = fixture()
+  try {
+    const { kind, path, auth, handler } = f.route
+    assert.deepEqual({ kind, path, auth }, { kind: 'prefix', path: '/dsh-git-forge/api', auth: 'required' })
+    const events = [], req = createOfflineRequest(events), res = createOfflineResponse(events)
+    req.method = 'GET'
+    await handler(req, res, fakePeer('owner'))
+    assert.equal(res.statusCode, 405)
+    assert.deepEqual(events, ['end'])
+  } finally { f.close() }
+})
+
+test('optional services may be absent without disabling GitForge or preflight', async () => {
+  const f = fixture({ optional: false })
+  try {
+    const exec = { agent: { session: { header: { cwd: temp } } } }
+    const policy = await f.tool.execute({ action: 'get_policy' }, exec)
+    assert.equal(JSON.parse(policy.text).projectPathKey, normalizeProjectKey(temp))
+    assert.match(f.guard({ name: 'bash', arguments: { command: 'git push' } }), /workspace unavailable/)
+    assert.equal(f.hints, undefined)
+  } finally { f.close() }
+})
 
 test('Git reads XDG then HOME or explicit global; disposal restores original scope', () => {
   const xdg = join(process.env.XDG_CONFIG_HOME, 'git'); mkdirSync(xdg, { recursive: true })
@@ -462,6 +422,7 @@ test('session grants, saved policy projection, Bash and Pwsh preflight and SSH c
   const fetchBefore = globalThis.fetch
   try {
     const empty = await f.call('getProjectContext', { cwd: temp }); assert.equal(empty.hasProject, false)
+    assert.equal((await f.call('getProjectContext', { sessionId: 'not-live' })).pending, true)
     assert.equal((await f.call('setGrants', { cwd: temp })).ok, false)
     assert.equal((await f.call('getProjectContext', { sessionId: 's' })).projectPathKey, normalizeProjectKey(temp))
     assert.equal(f.hints.resolve({}).DSH_GIT_FORGE_PROJECT, '')
@@ -469,18 +430,11 @@ test('session grants, saved policy projection, Bash and Pwsh preflight and SSH c
     const { account } = await f.call('saveAccount', { gitHost: 'git.example.invalid', apiBase: 'https://api.example.invalid', token: 'fixture' })
     await f.call('setGrants', { sessionId: 's', accountIds: [account.id] })
     assert.deepEqual((await f.call('getGrants', { sessionId: 's' })).allowedHosts, ['git.example.invalid'])
-    for (const name of ['bash', 'pwsh']) for (const op of ['push', 'remote add origin', 'remote set-url origin']) {
+    for (const [name, op] of [['bash', 'push'], ['pwsh', 'remote add origin'], ['bash', 'remote set-url origin']]) {
       const check = host => f.guard({ ...exec, name, arguments: { command: `git ${op} https://${host}/demo.git` } })
-      assert.equal(check('git.example.invalid'), undefined); assert.match(check('api.example.invalid'), /blocked/)
+      assert.equal(check('git.example.invalid'), undefined, `${name}: ${op}`)
+      assert.match(check('api.example.invalid'), /blocked.*api\.example\.invalid/, `${name}: ${op}`)
     }
-    const repo = join(temp, 'repository'); mkdirSync(repo)
-    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' })
-    git('init'); git('remote', 'add', 'fixture', 'https://git.example.invalid/demo'); git('config', 'remote.pushDefault', 'fixture')
-    const bare = () => f.guard({ ...exec, name: 'pwsh', arguments: { command: 'git push', workdir: 'repository' } })
-    assert.equal(bare(), undefined)
-    git('remote', 'set-url', '--add', '--push', 'fixture', 'https://git.example.invalid/one')
-    git('remote', 'set-url', '--add', '--push', 'fixture', 'https://second.example.invalid/two')
-    assert.match(bare(), /blocked/)
     for (const [payload, ok] of [[{}, false], [{ login: 'sample' }, true]]) {
       globalThis.fetch = async () => new Response(JSON.stringify(payload))
       assert.equal((await f.call('probeAccount', { id: account.id })).ok, ok)
@@ -493,16 +447,151 @@ test('session grants, saved policy projection, Bash and Pwsh preflight and SSH c
   } finally { globalThis.fetch = fetchBefore; f.close() }
 })
 
+test('project grants stay fixed when the checkout or the execution host changes', async () => {
+  const f = fixture()
+  try {
+    const repo = join(temp, 'checkout', 'repository')
+    mkdirSync(repo, { recursive: true })
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'ignore' })
+    git('init'); git('remote', 'add', 'fixture', 'https://git.example.invalid/demo'); git('config', 'remote.pushDefault', 'fixture')
+    const { account } = await f.call('saveAccount', { gitHost: 'git.example.invalid', authMethod: 'ssh' })
+    const grant = (accountIds, enforcePush = true) => f.call('setGrants', { sessionId: 's', accountIds, enforcePush })
+    await grant([account.id])
+    const session = { header: { cwd: temp }, current: join(temp, 'checkout') }
+    const local = { name: 'pwsh', agent: { session } }
+    const remote = { ...local, name: 'bash', host: { id: 'build', cwd: '/workspace' } }
+    const prefixed = { ...remote, name: 'build_bash', definition: { origin: { name: 'bash' } } }
+    const check = (exec, command = 'git push', workdir) => f.guard({ ...exec, arguments: { command, workdir } })
+    assert.equal(f.hints.resolve(local).DSH_GIT_FORGE_PROJECT, normalizeProjectKey(temp))
+    assert.deepEqual(f.hints.resolve(remote), {})
+    assert.equal(check(local, 'git push', 'repository'), undefined)
+    assert.equal(check({ ...local, name: 'bash' }, 'git push', repo), undefined)
+    session.current = repo
+    assert.equal(check(local), undefined)
+    for (const exec of [remote, prefixed]) {
+      assert.match(check(exec, 'git push fixture', repo), /cannot verify.*remote execution host/)
+      assert.equal(check(exec, 'git push https://git.example.invalid/demo'), undefined)
+      assert.match(check(exec, 'git remote set-url origin https://other.example.invalid/demo'), /blocked/)
+      assert.match(check(exec, 'git push https://git.example.invalid/demo; git push fixture'), /cannot verify/)
+    }
+    git('remote', 'set-url', '--add', '--push', 'fixture', 'https://git.example.invalid/one')
+    git('remote', 'set-url', '--add', '--push', 'fixture', 'https://second.example.invalid/two')
+    assert.match(check(local), /blocked.*second\.example\.invalid/)
+    session.current = ''
+    assert.match(check(local), /working directory unavailable/)
+    await grant([account.id], false)
+    assert.equal(check(remote), undefined)
+    await grant([])
+    assert.equal(check(remote), undefined)
+    await f.call('setUnboundPolicy', { policy: 'deny_unbound' })
+    assert.match(check(remote), /no authorized forge accounts/)
+  } finally { await f.call('setUnboundPolicy', { policy: 'allow' }); f.close() }
+})
+
+test('GitForge queries local policy independently; denials are data, execution failures throw', async () => {
+  const f = fixture()
+  try {
+    const { account } = await f.call('saveAccount', { gitHost: 'allowed.example.invalid', authMethod: 'ssh' })
+    await f.call('setGrants', { sessionId: 's', accountIds: [account.id] })
+    assert.equal(f.tool.host, 'independent')
+    const exec = { agent: { session: { header: { cwd: temp } } } }
+    for (const [url, host, allowed] of [
+      ['https://sample-user:sample-pass@allowed.example.invalid/sample-path?sample-query#sample-fragment', 'allowed.example.invalid', true],
+      ['https://sample-user:sample-pass@other.example.invalid/sample-path?sample-query#sample-fragment', 'other.example.invalid', false],
+      ['sample-user@allowed.example.invalid:sample-path', 'allowed.example.invalid', true],
+      ['https://sample-user:sample-pass@other.example.invalid:bad-port/sample-path', '', false],
+    ]) {
+      const args = { action: 'check_remote', url }
+      const result = await f.tool.execute(args, exec)
+      const decision = JSON.parse(result.text)
+      const api = await f.call('checkRemote', { sessionId: 's', url })
+      for (const response of [decision, api]) {
+        assert.equal(Object.hasOwn(response, 'url'), false)
+        assert.equal(response.ok, allowed)
+        assert.equal(response.host, host)
+        assert.doesNotMatch(JSON.stringify(response), /sample-/i)
+      }
+      assert.doesNotMatch(JSON.stringify(f.tool.output.render(args, result)), /sample-/i)
+      assert.equal(api.reason || null, decision.reason)
+      if (!allowed) assert.match(decision.reason, host ? /blocked/ : /could not verify/)
+    }
+    await assert.rejects(f.tool.execute({ action: 'check_remote' }, exec), /GitForge failed: url required/)
+    await assert.rejects(f.tool.execute({ action: 'get_policy' }, {}), /workspace unavailable/)
+    await assert.rejects(f.tool.execute({ action: 'invalid' }, exec), /invalid action/)
+  } finally { f.close() }
+})
+
+test('moving an account requires confirmation and isolates credentials and grants across workspaces', async () => {
+  const f = fixture()
+  try {
+    f.sessions.get = id => ({ header: { cwd: join(temp, id) } })
+    const save = account => f.call('saveAccount', { account })
+    const grants = async sessionId => (await f.call('getGrants', { sessionId })).accountIds
+    const { account: other } = await save({ provider: 'custom', gitHost: 'other.example.invalid' })
+    for (const change of [
+      { provider: 'forgejo', gitHost: 'git.example.invalid', apiBase: 'https://api.example.invalid' },
+      { gitHost: 'new.example.invalid' }, { apiBase: 'https://new.example.invalid' },
+      { apiBase: 'http://api.example.invalid' }, { apiBase: 'https://api.example.invalid:8443' }, { apiBase: '' },
+    ]) {
+      const { account: original } = await save({ provider: 'gitea', gitHost: 'git.example.invalid', apiBase: 'https://api.example.invalid', token: 'fixture' })
+      const id = original.id
+      for (const sessionId of ['one', 'two']) await f.call('setGrants', { sessionId, accountIds: [id, other.id] })
+      const denied = await save({ id, ...change })
+      assert.equal(denied.ok, false)
+      assert.deepEqual(await grants('one'), [id, other.id])
+      const { account } = await save({ id, ...change, confirmTargetChange: true })
+      assert.notEqual(account.id, id)
+      assert.equal(account.tokenConfigured, false)
+      for (const sessionId of ['one', 'two']) assert.deepEqual(await grants(sessionId), [other.id])
+      assert.equal((await save({ id, name: 'stale' })).ok, false)
+      assert.equal((await f.call('setGrants', { sessionId: 'one', accountIds: [id] })).ok, false)
+    }
+  } finally { f.close() }
+})
+
+test('same origin path needs confirmation; metadata, replacement and SSH retain the grant', async () => {
+  const f = fixture()
+  try {
+    const save = account => f.call('saveAccount', { account })
+    const { account: original } = await save({ provider: 'forgejo', apiBase: 'https://git.example.invalid', token: 'fixture' })
+    const id = original.id
+    await f.call('setGrants', { sessionId: 's', accountIds: [id] })
+    const path = { id, apiBase: 'https://git.example.invalid/team' }
+    assert.equal((await save(path)).ok, false)
+    for (const fields of [
+      { name: 'same', username: 'sample', defaultOwner: 'org', apiBase: 'https://GIT.example.invalid:443/api/v1/' },
+      { ...path, confirmTargetChange: true }, { token: 'updated-fixture' }, { authMethod: 'ssh' },
+    ]) {
+      const { account } = await save({ id, ...fields })
+      assert.equal(account.id, id)
+      assert.equal(account.tokenConfigured, fields.authMethod !== 'ssh')
+      assert.deepEqual((await f.call('getGrants', { sessionId: 's' })).accountIds, [id])
+    }
+    const { account: moved } = await save({ id, authMethod: 'token', apiBase: 'https://other.example.invalid', confirmTargetChange: true, token: 'fresh-fixture' })
+    assert.notEqual(moved.id, id)
+    assert.equal(moved.tokenConfigured, true)
+    assert.deepEqual((await f.call('getGrants', { sessionId: 's' })).accountIds, [])
+  } finally { f.close() }
+})
+
 test('a failed quarantine preserves damaged bytes and blocks a save', async () => {
   const f = fixture(), original = fs.renameSync, file = join(temp, 'git-forge', 'accounts.json')
-  const before = readFileSync(file); writeFileSync(file, '{')
+  const before = fs.existsSync(file) ? readFileSync(file) : null
   try {
+    writeFileSync(file, '{')
     fs.renameSync = (src, dest) => { if (src === file) throw new Error('fixture archive error'); return original(src, dest) }
     syncBuiltinESMExports()
     const result = await f.call('saveAccount', { gitHost: 'example.invalid' })
     assert.equal(result.ok, false); assert.match(result.error, /Cannot archive/)
+    await assert.rejects(f.tool.execute({ action: 'list_accounts' }, {}), /GitForge failed: Cannot archive/)
     assert.equal(readFileSync(file, 'utf8'), '{')
-  } finally { fs.renameSync = original; syncBuiltinESMExports(); writeFileSync(file, before); f.close() }
+  } finally {
+    fs.renameSync = original
+    syncBuiltinESMExports()
+    f.close()
+    if (before) writeFileSync(file, before)
+    else rmSync(file, { force: true })
+  }
 })
 
 test('pack validator rejects missing literal exports and files independently', () => {
@@ -518,20 +607,3 @@ test('browser entry has only its host-provided React module', () => {
   assert.deepEqual([...source.matchAll(/\brequire\(["']([^"']+)["']\)/g)].map(m => m[1]), ['react'])
   assert.doesNotMatch(source, /\bimport\s*(?:\(|["'{*]|[\w$]+\s+from)|node:/)
 })
-
-let failed = 0
-for (const { name, fn } of tests) {
-  try {
-    await fn()
-    console.log('ok  ', name)
-  } catch (e) {
-    failed++
-    console.error('FAIL', name, e && e.stack ? e.stack : e)
-  }
-}
-
-if (failed) {
-  console.error(`\n${failed} failed`)
-  process.exit(1)
-}
-console.log(`\n${tests.length} tests passed`)

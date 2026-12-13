@@ -12,13 +12,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 更新说明
+
+- 本版本以 DSH `0.3.0-rc.1` 为基线，不再支持旧版 DSH。侧栏管理接口依赖宿主 WebServer 提供的所有者身份，不再单独校验浏览器会话。
+
+### 新增
+
+- 支持 Codeberg、自建 Forgejo 和 GitCode。其他 Git 托管平台需填写 Git Host，支持 HTTPS 凭据、系统 SSH、工作区授权和命令预检，不支持账号探测。
+
 ### 变更
 
-- dependabot 月度巡检不再自动升级 React 家族（`react`、`react-dom`）的 major：它们运行时来自宿主 React 18 种子模块，跟宿主一起人工升级。
+- 选中远程执行主机后，`GitForge` 仍可查询本机工作区策略，不转发凭据。远程 Bash 按同一策略预检，强制检查时拒绝无法核实目标的命令。
+- 编辑账号时，更换平台或 Git Host，或新增、移除、更换 API 来源（协议、主机、端口）须确认。保存后旧凭据和该账号在所有工作区的授权都会清除，需重新配置凭据并逐工作区授权。仅修改同源 API 路径也须确认，但保留凭据和授权。
+
+### 修复
+
+- 侧栏启动时若会话尚未就绪，会自动重试有限次数。
+- 切换工作目录后，本机推送预检按当前目录和 `workdir` 查找仓库，授权仍取自原始工作区。预检识别带主机前缀的工具名，并分别核对同一命令行里的 Git 写操作。
+- `check_remote` 和 `checkRemote` 只用 `host` 标识目标，不再回显原始 URL。
+- `get_policy` 和 `list_project_accounts` 正确列出工作区已授权的 Git 主机，实际授权范围不变。
+- `GitForge` 在参数缺失或读取策略失败时报告工具错误。`check_remote` 返回的策略拒绝仍是有效的查询结果。
+
+### Upgrade Notes
+
+- This release targets DSH `0.3.0-rc.1` and no longer supports earlier versions. Sidebar management relies on the owner identity supplied by the host WebServer instead of authenticating browser sessions separately.
+
+### Added
+
+- Added support for Codeberg, self-hosted Forgejo and GitCode. Other Git hosting platforms require a Git Host and support HTTPS credentials, system SSH, workspace grants and command preflight, but not account probes.
 
 ### Changed
 
-- Dependabot no longer proposes major bumps of the React family (`react`, `react-dom`); at runtime they come from the host's React 18 seed modules and are upgraded by hand together with the host.
+- `GitForge` can query local workspace policy with a remote execution host selected, without forwarding credentials. Remote Bash follows the same policy and rejects unverifiable destinations under enforcement.
+- Editing an account now requires confirmation when changing the platform or Git Host or when adding, removing or changing the API origin (scheme, host and port). Saving clears the old credentials and revokes this account’s grants in all workspaces. Configure credentials again and grant access in each workspace. Changing only the API path on the same origin also requires confirmation but preserves credentials and grants.
+
+### Fixed
+
+- The sidebar retries a limited number of times if the session is not ready at startup.
+- After a directory change, local push checks use the current directory and `workdir` to locate the repository while retaining the original workspace's grants. Preflight recognizes host-prefixed tools and checks each Git write on a command line separately.
+- `check_remote` and `checkRemote` identify the destination by `host` without echoing the original URL.
+- `get_policy` and `list_project_accounts` now list the workspace’s authorized Git hosts correctly without changing any grants.
+- `GitForge` reports missing arguments and policy read failures as tool errors. A policy denial from `check_remote` remains a valid query result.
 
 ## [1.3.0] - 2026-11-25
 

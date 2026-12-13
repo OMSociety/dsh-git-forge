@@ -2,8 +2,7 @@ version: 2
 updates:
   # 运行时零依赖；devDeps 有 esbuild、playwright-core 与 react / react-dom（本地预览
   # 与渲染探针用）。@deepseek-ai/* 是宿主 peer，区间随宿主版本走，动 floor 要人工决策。
-  # 客户端 bundle 运行期 require 宿主的 React 18 种子模块，宿主 peer 锁 ^18.2.0；
-  # react / react-dom 上 19 属破坏性变更，须人工与宿主一起改，机器人不自动开 PR。
+  # React 运行时由宿主提供；预览用的 react / react-dom 大版本须人工跟随宿主升级。
   - package-ecosystem: npm
     directory: /
     schedule:

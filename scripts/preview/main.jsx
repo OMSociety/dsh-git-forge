@@ -4,7 +4,7 @@
  */
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
-import { PROVIDER_DEFAULTS } from '../../lib/shared/account-summary.js'
+import { PROVIDER_CATALOG } from '../../lib/shared/account-summary.js'
 import { grantedGitHosts } from '../../lib/shared/git-policy.js'
 import fixture from '../../docs/preview/fixture.json'
 
@@ -28,8 +28,8 @@ function json(payload, status = 200) {
 // 只替换传输层：面板仍按正式 API 契约取数，只读路由之外一律拒绝。
 const routes = {
   getProjectContext: () => ({ ok: true, sessionId: fixture.sessionId, projectPathKey: fixture.projectPathKey }),
-  listAccounts: () => ({ ok: true, accounts: fixture.accounts, defaults: PROVIDER_DEFAULTS }),
-  getGrants: () => ({ ok: true, accountIds: fixture.granted, allowedHosts: grantedGitHosts(fixture.granted, fixture.accounts), enforcePush: fixture.enforcePush }),
+  listAccounts: () => ({ ok: true, accounts: fixture.accounts, ...PROVIDER_CATALOG }),
+  getGrants: () => ({ ok: true, projectPathKey: fixture.projectPathKey, accountIds: fixture.granted, allowedHosts: grantedGitHosts(fixture.granted, fixture.accounts), enforcePush: fixture.enforcePush }),
   getUnboundPolicy: () => ({ ok: true, unboundPolicy: fixture.unboundPolicy }),
 }
 window.fetch = async (input) => {
@@ -150,22 +150,34 @@ function start() {
     throw new Error(`预览环境没有模块 ${name}`)
   })
   const disposers = []
+  const dictionaries = new Map()
+  const language = navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
   const ctx = {
     effect(fn) {
       const dispose = fn()
       if (typeof dispose === 'function') disposers.push(dispose)
     },
     inject(_names, callback) {
-      const services = { sidebarRightTabs: { register: () => () => {} } }
-      callback({ get: (key) => services[key] })
+      callback({ ...ctx, sidebarRightTabs: { register: () => () => {} } })
+    },
+    locale: {
+      register(ns, dicts) {
+        dictionaries.set(ns, dicts)
+        return () => dictionaries.delete(ns)
+      },
+      bind(ns) {
+        const dict = dictionaries.get(ns)[language]
+        return (key, params) => dict[key].replace(/\{(\w+)\}/g, (_, name) => params[name])
+      },
     },
     slots: {
       inject(_name, callback) {
         callback()
         return () => {}
       },
-      register({ name }, component) {
-        slotComponents[name] = component
+      register({ name, locale }, Component) {
+        const t = ctx.locale.bind(locale)
+        slotComponents[name] = props => <Component {...props} t={t} />
         return () => {}
       },
     },
@@ -174,14 +186,17 @@ function start() {
   const Body = slotComponents['sidebar.right.pane.tab']
   const Title = slotComponents['sidebar.right.pane.tab.title']
   if (!Body) throw new Error('面板正文没有注册到 sidebar.right.pane.tab')
-  createRoot(document.getElementById('root')).render(
+  const root = createRoot(document.getElementById('root'))
+  const render = sessionId => root.render(
     <div className="dsh-preview-shell">
       <HostTabStrip Title={Title} />
       <div className="dsh-preview-panel">
-        <Body sessionId={fixture.sessionId} useTabInfo={() => ({ tab: { visible: true } })} />
+          <Body sessionId={sessionId} useTabInfo={() => ({ tab: { visible: true } })} />
       </div>
     </div>,
   )
+  window.__setPreviewSession = render
+  render(fixture.sessionId)
   const deadline = Date.now() + 10000
   const timer = setInterval(() => {
     const ready = document.querySelector('.gf-t-card .gf-t-check')
