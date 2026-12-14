@@ -43,7 +43,7 @@ git ──拉起──▶ scripts/git-credential-dsh-git-forge.mjs（独立进�
 - 宿主入口 `lib/index.js` 的 `inject` 为 `['webServer','sessions','tools']`；可选服务 `shellEnv` 和 `systemPrompt` 经 `ctx.get` 获取，不在模块顶层访问。
 - 侧栏恢复时只对 `getProjectContext` 返回的 `pending` 做有限重试，切换会话或隐藏时丢弃旧结果。「策略状态」按已保存的账号 ID 和预检开关展示，不跟随勾选草稿，也不按域名合并账号。
 - `GitForge` 用 `ctx.tools.register` 注册 raw JSON-Schema，声明 `host: 'independent'`，始终查询本机策略。调用失败抛错并保留诊断；`check_remote` 的策略拒绝正常返回，不能当作工具失败。
-- `ctx.tools.guard` 预检 Bash/Pwsh（含 `build_bash`、`ops_bash` 这类宿主前缀副本或第三方注册的命名变体）中直接调用的 `git push`、`git remote add` 和 `git remote set-url`。工具名按 bash/pwsh 及其 `_`/`-` 后缀判定，`origin` 名、工具名与 `toolName` 都在候选内。强制检查时，未给出 URL 的本机推送按 `ctx.get('workingDirectory').get(session)` 和 `args.workdir` 解析，无法核实就拒绝。`exec.host` 指向远端时只按显式目标预检，禁止用本机 Git 配置代查或转发凭据。同一 OS 用户下运行不可信代码的隔离、全进程网络出口限制须由操作系统负责。
+- `ctx.tools.guard` 预检 Bash/Pwsh（含 `build_bash`、`ops_bash` 这类宿主前缀副本或第三方注册的命名变体）中直接调用的 `git push`、`git remote add` 和 `git remote set-url`。依次检查 `exec.definition.origin.name`、`exec.name`、`exec.toolName`，以首个匹配 `bash`、`pwsh` 或以 `_`、`-` 分隔的同名后缀确定 shell 类型。相对 `workdir` 在 Bash 下保留路径分量，在 Pwsh 下先规范化。强制检查时，未给出 URL 的本机推送按 `ctx.get('workingDirectory').get(session)` 和 `args.workdir` 解析，无法核实就拒绝。`exec.host` 指向远端时只按显式目标预检，禁止用本机 Git 配置代查或转发凭据。同一 OS 用户下运行不可信代码的隔离、全进程网络出口限制须由操作系统负责。
 
 ## 修改契约
 
