@@ -10,6 +10,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-14
+
+### 修复
+
+- 修复了 `ops_bash` 等带前缀的工具中直接执行的 Git 写命令可能跳过预检的问题。预检现在也识别以 `_bash`、`-bash`、`_pwsh` 或 `-pwsh` 结尾的工具名。([#7](https://github.com/OMSociety/dsh-git-forge/pull/7))
+
+### Fixed
+
+- Fixed a case where Git write commands run directly in prefixed tools such as `ops_bash` could skip preflight checks. Preflight now also recognizes tool names ending in `_bash`, `-bash`, `_pwsh`, or `-pwsh`. ([#7](https://github.com/OMSociety/dsh-git-forge/pull/7))
+
 ## [1.4.0] - 2026-12-13
 
 ### 更新说明

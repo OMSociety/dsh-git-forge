@@ -1,6 +1,6 @@
 {
   "name": "dsh-git-forge",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "GitHub, Gitea and other Git forge accounts with workspace-scoped grants and push policy for DeepSeek Harness",
   "type": "module",
   "license": "MIT",
