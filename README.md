@@ -23,7 +23,7 @@
 它管两件事：
 
 - **授权按账号**：你选择本工作区可以使用的账号。本机 agent shell 里的 HTTPS `git fetch` / `git push` 由凭据助手按目标域名匹配已授权账号。
-- **预检按域名**：开启预检后，宿主对 Bash、PowerShell 工具中直接调用的 `git push`、`git remote add`、`git remote set-url` 核对目标域名。检查通过不代表账号有权写入该域名下的每个仓库。
+- **预检按域名**：开启预检后，宿主对 Bash、PowerShell（含 `build_bash`、`ops_bash` 等命名变体）工具中直接调用的 `git push`、`git remote add`、`git remote set-url` 核对目标域名。检查通过不代表账号有权写入该域名下的每个仓库。
 
 插件只为本机 DSH agent shell 提供 HTTPS 凭据，不接管 SSH 或 `gh auth`，也不向远程执行主机转发凭据。
 
@@ -137,7 +137,7 @@ dsh plugin --profile desktop add "dsh-git-forge@1.4.0"
 - 预检核对的是已授权账号的 `gitHost`，不是用于账号探测的 API 端点。选择 SSH 会清除本账号已存 token，SSH 认证交给系统。
 - token 只落在宿主侧数据目录 `secrets.json`；helper 是由 git 拉起的独立进程，按需读取；token 不进模型上下文。`secrets.json` 疑似泄露请立即轮换 token
 - 宿主 WebServer 先认证管理请求。无论来自浏览器还是 API，插件只接受宿主确认的所有者（`owner`），否则在读取请求正文前拒绝。
-- 命令预检覆盖 Bash 和 PowerShell 中直接调用的 `git push`、`git remote add`、`git remote set-url`。进程隔离与网络出口控制由操作系统负责。
+- 命令预检覆盖 Bash 和 PowerShell（含 `build_bash`、`ops_bash` 这类带前缀或第三方注册的命名变体）中直接调用的 `git push`、`git remote add`、`git remote set-url`。进程隔离与网络出口控制由操作系统负责。
 - 本工作区开启预检且已授权账号时，无法核实目标就拒绝执行。本机的 `git push` 或 `git push origin` 根据当前工作目录和 `workdir` 查找仓库，核对全部推送地址。远程 Bash 也遵循本机工作区策略，插件无法核实远程仓库配置，须在命令中写明目标 URL。
 
 ## 环境要求
