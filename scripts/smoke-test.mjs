@@ -4,11 +4,11 @@
  * Run: node scripts/smoke-test.mjs
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import childProcess, { execFileSync } from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
 import fs, { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { test } from 'node:test'
 import { normalizeProjectKey, isPathInsideRoots } from '../lib/shared/path.js'
 import {
@@ -430,10 +430,25 @@ test('session grants, saved policy projection, Bash and Pwsh preflight and SSH c
     const { account } = await f.call('saveAccount', { gitHost: 'git.example.invalid', apiBase: 'https://api.example.invalid', token: 'fixture' })
     await f.call('setGrants', { sessionId: 's', accountIds: [account.id] })
     assert.deepEqual((await f.call('getGrants', { sessionId: 's' })).allowedHosts, ['git.example.invalid'])
-    for (const [name, op] of [['bash', 'push'], ['pwsh', 'remote add origin'], ['bash', 'remote set-url origin']]) {
+    for (const [name, op] of [['bash', 'push'], ['pwsh', 'remote add origin'], ['bash', 'remote set-url origin'], ['ops_bash', 'push'], ['ops_pwsh', 'remote set-url origin']]) {
       const check = host => f.guard({ ...exec, name, arguments: { command: `git ${op} https://${host}/demo.git` } })
       assert.equal(check('git.example.invalid'), undefined, `${name}: ${op}`)
       assert.match(check('api.example.invalid'), /blocked.*api\.example\.invalid/, `${name}: ${op}`)
+    }
+    // 宿主前缀副本（build_bash）与第三方 shell（ops_bash / ops_pwsh）都要进预检；
+    // 名字里只是含 bash / pwsh 片段的其他工具不拦。
+    const namedGuard = (name, origin) =>
+      f.guard({
+        ...exec,
+        name,
+        ...(origin ? { definition: { origin: { name: origin } } } : {}),
+        arguments: { command: 'git push https://other.example.invalid/demo.git' },
+      })
+    for (const [name, origin] of [['ops_bash'], ['ops_pwsh'], ['dsh_ops_bash'], ['build_bash', 'bash'], ['ci-pwsh', 'pwsh']]) {
+      assert.match(namedGuard(name, origin), /blocked.*other\.example\.invalid/, `${name}`)
+    }
+    for (const name of ['shell', 'bashful', 'pwsh_ops', 'node_bashx', 'git']) {
+      assert.equal(namedGuard(name), undefined, `${name}`)
     }
     for (const [payload, ok] of [[{}, false], [{ login: 'sample' }, true]]) {
       globalThis.fetch = async () => new Response(JSON.stringify(payload))
@@ -445,6 +460,37 @@ test('session grants, saved policy projection, Bash and Pwsh preflight and SSH c
     const secrets = JSON.parse(readFileSync(join(temp, 'git-forge', 'secrets.json')))
     assert.equal(Object.hasOwn(secrets.byAccountId[account.id] || {}, 'token'), false)
   } finally { globalThis.fetch = fetchBefore; f.close() }
+})
+
+test('Git lookup follows relative workdir semantics for native and prefixed shells', async t => {
+  const f = fixture()
+  try {
+    const { account } = await f.call('saveAccount', { gitHost: 'git.example.invalid', authMethod: 'ssh' })
+    await f.call('setGrants', { sessionId: 's', accountIds: [account.id], enforcePush: true })
+    const lookup = t.mock.method(childProcess, 'spawnSync', () => ({ status: 0, stdout: 'https://git.example.invalid/demo' }))
+    syncBuiltinESMExports()
+    const agent = { session: { header: { cwd: temp } } }
+    const workdir = 'dir/../repo'
+    const bashDir = `${temp}${sep}${workdir}`
+    const pwshDir = join(temp, 'repo')
+    for (const [tool, expected] of [
+      [{ name: 'bash' }, bashDir],
+      [{ name: 'pwsh' }, pwshDir],
+      [{ name: 'ops_bash' }, bashDir],
+      [{ name: 'ci-pwsh' }, pwshDir],
+      [{ name: 'alias', definition: { origin: { name: 'bash' } } }, bashDir],
+      [{ name: 'alias_pwsh', definition: { origin: { name: 'bash' } } }, bashDir],
+      [{ name: 'alias', toolName: 'ops_pwsh' }, pwshDir],
+    ]) {
+      lookup.mock.resetCalls()
+      assert.equal(f.guard({ ...tool, agent, arguments: { command: 'git push origin', workdir } }), undefined)
+      assert.equal(lookup.mock.calls[0]?.arguments[2].cwd, expected, tool.name)
+    }
+  } finally {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    f.close()
+  }
 })
 
 test('project grants stay fixed when the checkout or the execution host changes', async () => {

@@ -23,7 +23,7 @@
 It governs two things:
 
 - **Access is granted by account.** You choose which accounts this workspace can use. For HTTPS `git fetch` and `git push` in local agent shells, the credential helper matches the destination domain to an authorized account.
-- **Preflight checks the domain.** When enabled, the host checks the destination domain for direct `git push`, `git remote add` and `git remote set-url` commands in the Bash and PowerShell tools. A passing check does not grant write access to every repository on that domain.
+- **Preflight checks the domain.** When enabled, the host checks the destination domain for direct `git push`, `git remote add` and `git remote set-url` commands in the Bash and PowerShell tools, including prefixed or third-party variants such as `build_bash` and `ops_bash`. A passing check does not grant write access to every repository on that domain.
 
 The plugin supplies HTTPS credentials only to local DSH agent shells. It does not manage SSH or `gh auth` or forward credentials to remote execution hosts.
 
@@ -137,7 +137,7 @@ Under `$DSH_HOME/git-forge/` (directory mode `0700`; `0600`/`0700` modes apply o
 - Preflight checks the authorized accounts' `gitHost`, not the API endpoint used for account probes. Selecting SSH clears the stored token and delegates authentication to system SSH.
 - Tokens live only in the host-side data file `secrets.json`; the helper is a separate process spawned by git and reads it on demand; tokens never enter model context. Rotate tokens immediately if `secrets.json` may have leaked
 - The host WebServer authenticates management requests. The plugin accepts only a verified `owner`, whether the caller uses a browser or the API. It rejects other requests before reading the body.
-- Preflight covers direct `git push`, `git remote add`, and `git remote set-url` commands in Bash and PowerShell. The operating system is responsible for process isolation and network egress controls.
+- Preflight covers direct `git push`, `git remote add`, and `git remote set-url` commands in Bash and PowerShell, including prefixed or third-party variants such as `build_bash` and `ops_bash`. The operating system is responsible for process isolation and network egress controls.
 - With checks enabled and accounts authorized, unverifiable destinations are rejected. For local `git push` and `git push origin`, the plugin locates the repository using the current working directory and `workdir` and checks all push URLs. Remote Bash follows the same local workspace policy, but the plugin cannot verify the remote repository's configuration. Specify the destination URL in the command.
 
 ## Requirements
